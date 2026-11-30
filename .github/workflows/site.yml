@@ -1,0 +1,237 @@
+name: Daily Urdu Website Update
+
+on:
+  schedule:
+    # Roz subah 8:00 AM PKT (03:00 UTC)
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      channel_url:
+        description: "Apne YouTube Channel ka link (optional)"
+        required: false
+        default: "https://www.youtube.com"
+      site_title:
+        description: "Website ka naam"
+        required: false
+        default: "حیرت انگیز اردو حقائق"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Dependencies install karo
+        run: pip install -q google-genai
+
+      - name: Daily Urdu Webpage Generate Karo
+        env:
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
+          CHANNEL_URL: ${{ github.event.inputs.channel_url || 'https://www.youtube.com' }}
+          SITE_TITLE: ${{ github.event.inputs.site_title || 'حیرت انگیز اردو حقائق' }}
+        run: |
+          mkdir -p public
+          python3 - << 'EOF'
+          import datetime, html, json, os, random
+
+          api_key = (os.environ.get("GEMINI_KEY") or "").strip()
+          channel_url = (os.environ.get("CHANNEL_URL") or "https://www.youtube.com").strip()
+          site_title = (os.environ.get("SITE_TITLE") or "حیرت انگیز اردو حقائق").strip()
+          today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5))).strftime("%d %B, %Y")
+
+          fallback_cards = [
+              {"tag": "خلا اور سائنس", "title": "مشتری کا عظیم سرخ طوفان", "desc": "سیارہ مشتری پر ایک ایسا طوفان صدیوں سے چل رہا ہے جو ہماری پوری زمین سے بھی بڑا ہے۔"},
+              {"tag": "انسانی دماغ", "title": "دماغ کی بجلی پیدا کرنے کی طاقت", "desc": "جاگتے وقت انسانی دماغ اتنی برقی توانائی پیدا کرتا ہے جس سے ایک چھوٹا ایل ای ڈی بلب روشن ہو سکتا ہے۔"},
+              {"tag": "سمندر کے راز", "title": "گہرے سمندر کی روشنی", "desc": "سمندر کی گہرائی میں رہنے والی 75 فیصد سے زیادہ مخلوقات اندھیرے میں خود روشنی پیدا کرنے کی صلاحیت رکھتی ہیں۔"},
+              {"tag": "قدیم تاریخ", "title": "اہرامِ مصر کی درستگی", "desc": "اہرامِ مصر کے پتھروں کو اتنی مہارت سے تراشا گیا ہے کہ ان کے درمیان کاغذ کی باریک تہہ بھی مشکل سے گزرتی ہے۔"},
+              {"tag": "فطرت کے عجائبات", "title": "شہد کبھی خراب نہیں ہوتا", "desc": "قدرتی شہد میں نمی نہ ہونے کے برابر ہوتی ہے، اسی لیے ہزاروں سال پرانا شہد بھی قابلِ استعمال رہتا ہے۔"},
+              {"tag": "ٹیکنالوجی", "title": "پہلا کمپیوٹر ماؤس لکڑی کا تھا", "desc": "1964 میں بنایا جانے والا دنیا کا پہلا کمپیوٹر ماؤس لکڑی کے ایک چھوٹے سے ڈبے سے تیار کیا گیا تھا۔"}
+          ]
+
+          cards = []
+          if api_key:
+              try:
+                  from google import genai
+                  client = genai.Client(api_key=api_key)
+                  prompt = (
+                      "Generate 6 fascinating, family-friendly short facts in clean Urdu script for a daily website. "
+                      "Return ONLY a valid JSON array of 6 objects with keys: 'tag' (short category in Urdu), "
+                      "'title' (catchy headline in Urdu), and 'desc' (2-sentence engaging explanation in Urdu). No markdown."
+                  )
+                  resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+                  raw = (getattr(resp, "text", "") or "").strip()
+                  if raw.startswith("```"):
+                      raw = raw.strip("`").replace("json", "", 1).strip()
+                  parsed = json.loads(raw)
+                  if isinstance(parsed, list) and len(parsed) >= 3:
+                      cards = parsed[:6]
+              except Exception as e:
+                  print("Gemini fallback triggered:", e)
+
+          if not cards:
+              random.shuffle(fallback_cards)
+              cards = fallback_cards
+
+          cards_html = ""
+          for c in cards:
+              tag = html.escape(str(c.get("tag", "دلچسپ معلومات")))
+              title = html.escape(str(c.get("title", "")))
+              desc = html.escape(str(c.get("desc", "")))
+              cards_html += f"""
+              <article class="card">
+                <span class="badge">{tag}</span>
+                <h2>{title}</h2>
+                <p>{desc}</p>
+              </article>
+              """
+
+          page = f"""<!DOCTYPE html>
+          <html lang="ur" dir="rtl">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <title>{html.escape(site_title)}</title>
+            <link href="[https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;700&display=swap](https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;700&display=swap)" rel="stylesheet">
+            <style>
+              :root {{
+                --bg: #0b1120;
+                --card: #131c31;
+                --accent: #38bdf8;
+                --yt: #ef4444;
+                --text: #f1f5f9;
+                --muted: #94a3b8;
+              }}
+              * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+              body {{
+                font-family: 'Noto Nastaliq Urdu', system-ui, sans-serif;
+                background: radial-gradient(circle at top, #172554, var(--bg) 55%);
+                color: var(--text);
+                line-height: 2.1;
+                min-height: 100vh;
+                padding: 24px 16px 48px;
+              }}
+              .container {{ max-width: 1020px; margin: 0 auto; }}
+              header {{
+                text-align: center;
+                padding: 36px 20px;
+                background: rgba(19, 28, 49, 0.75);
+                border: 1px solid rgba(56, 189, 248, 0.2);
+                border-radius: 20px;
+                backdrop-filter: blur(10px);
+                margin-bottom: 32px;
+              }}
+              .date-pill {{
+                display: inline-block;
+                font-family: system-ui, sans-serif;
+                font-size: 13px;
+                color: var(--accent);
+                background: rgba(56, 189, 248, 0.12);
+                padding: 4px 14px;
+                border-radius: 999px;
+                margin-bottom: 12px;
+              }}
+              h1 {{ font-size: clamp(1.7rem, 4vw, 2.5rem); margin-bottom: 10px; }}
+              .subtitle {{ color: var(--muted); font-size: 1rem; margin-bottom: 22px; }}
+              .yt-btn {{
+                display: inline-flex;
+                align-items: center;
+                gap: 10px;
+                background: var(--yt);
+                color: #fff;
+                text-decoration: none;
+                padding: 10px 26px;
+                border-radius: 999px;
+                font-weight: 700;
+                font-size: 0.95rem;
+                box-shadow: 0 10px 25px rgba(239, 68, 68, 0.35);
+                transition: transform 0.2s ease;
+              }}
+              .yt-btn:hover {{ transform: translateY(-2px); }}
+              .grid {{
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+                gap: 20px;
+              }}
+              .card {{
+                background: var(--card);
+                border: 1px solid rgba(148, 163, 184, 0.14);
+                border-radius: 16px;
+                padding: 22px;
+                transition: transform 0.2s ease, border-color 0.2s ease;
+              }}
+              .card:hover {{
+                transform: translateY(-4px);
+                border-color: var(--accent);
+              }}
+              .badge {{
+                display: inline-block;
+                background: rgba(56, 189, 248, 0.14);
+                color: var(--accent);
+                font-size: 0.8rem;
+                padding: 2px 12px;
+                border-radius: 999px;
+                margin-bottom: 10px;
+              }}
+              .card h2 {{ font-size: 1.2rem; margin-bottom: 10px; color: #fff; }}
+              .card p {{ color: var(--muted); font-size: 0.95rem; }}
+              footer {{
+                text-align: center;
+                margin-top: 40px;
+                color: var(--muted);
+                font-size: 0.85rem;
+              }}
+            </style>
+          </head>
+          <body>
+            <div class="container">
+              <header>
+                <div class="date-pill">آج کی تازہ اشاعت • {today}</div>
+                <h1>{html.escape(site_title)}</h1>
+                <p class="subtitle">روزانہ نئی معلومات، سائنسی حقائق اور دلچسپ کہانیاں — خودکار نظام کے تحت اپ ڈیٹ شدہ</p>
+                <a class="yt-btn" href="{html.escape(channel_url)}" target="_blank" rel="noopener noreferrer">
+                  ▶ ہمارا یوٹیوب چینل سبسکرائب کریں
+                </a>
+              </header>
+              <main class="grid">
+                {cards_html}
+              </main>
+              <footer>
+                خودکار روزانہ اپ ڈیٹ • GitHub Actions اور GitHub Pages کے ذریعے تیار کردہ
+              </footer>
+            </div>
+          </body>
+          </html>
+          """
+
+          with open("public/index.html", "w", encoding="utf-8") as f:
+              f.write(page)
+          print("Website successfully generated!")
+          EOF
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./public
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
